@@ -40,7 +40,7 @@ const topics = [
   },
   {
     title: 'Deployment guides',
-    description: 'Get your site online with Docker, Cloudflare Pages, or nginx.',
+    description: 'Get your site online with Cloudflare Workers, Cloudflare Pages, Docker, or nginx.',
     to: '/knowledge/deployment/',
   },
 ]

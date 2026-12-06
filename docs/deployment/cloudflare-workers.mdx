@@ -1,0 +1,144 @@
+---
+title: Cloudflare Workers Deployment
+description: Deploy a Docusaurus site to Cloudflare Workers using the cf CLI or Git-connected Workers Builds.
+sidebar_position: 1
+---
+
+Deploy a static [Docusaurus](https://docusaurus.io/) site to [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/) using the [`cf` CLI](https://developers.cloudflare.com/cf/) or Git-connected [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/).
+
+## Prerequisites
+
+* A Docusaurus project running on a current Node.js LTS release (Node.js 22 or 24; `cf` does not support Bun).
+* A [Cloudflare account](https://dash.cloudflare.com/).
+
+## Deploy with the `cf` CLI
+
+Install the [`cf` CLI](https://developers.cloudflare.com/cf/) globally, or invoke it on demand with `npx cf`:
+
+```bash
+npm install --global cf
+```
+
+### 1. Build your Docusaurus site
+
+Generate the production static output in `./build`:
+
+```bash npm2yarn
+npm run build
+```
+
+### 2. Auto-configure your project
+
+Run `cf init .` in your project root:
+
+```bash
+cf init .
+```
+
+The CLI detects the built `./build` directory, installs `cf` and static asset build tooling as development dependencies, generates [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/), and adds `dev` and `deploy` scripts to `package.json`.
+
+:::note[Docusaurus project details]
+
+* `cloudflare.config.ts` is an ES module. Make sure `package.json` does not set `"type": "commonjs"`. Setting `"type": "module"` avoids Node.js reparsing warnings (rename CommonJS files such as `sidebars.js` to `.cjs` if needed).
+* Docusaurus projects include `"deploy": "docusaurus deploy"` for GitHub Pages by default, which `cf init .` updates to `"deploy": "cf deploy"`. Run your Docusaurus build step before `cf deploy`, or combine them in `package.json` as `"deploy": "docusaurus build && cf deploy"`.
+
+:::
+
+### 3. Preview locally
+
+Test the built site in the local Workers runtime:
+
+```bash
+cf dev
+```
+
+### 4. Sign in and deploy
+
+Authenticate with Cloudflare and deploy your Worker:
+
+```bash
+cf auth login
+cf deploy
+```
+
+To skip the project build wrapper and deploy the built `./build` directory directly, pass the directory path:
+
+```bash
+cf deploy ./build
+```
+
+When `cloudflare.config.ts` is present, `cf deploy ./build` applies its Worker name and asset settings. Without a configuration file, `cf` names the Worker after `package.json` or the current directory.
+
+## Configure custom 404 pages and trailing slashes
+
+Docusaurus generates a `build/404.html` page for missing routes. To serve that page with a `404` status on unmatched URLs, add `assets.notFoundHandling` to `cloudflare.config.ts`:
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "my-docusaurus-site",
+    compatibilityDate: "2026-11-27",
+    observability: {
+      enabled: true,
+    },
+    assets: {
+      notFoundHandling: "404-page",
+    },
+  },
+});
+```
+
+* `notFoundHandling: "404-page"` serves the nearest `404.html` file when a request does not match a static asset. See [Static Site Generation and custom 404 pages](https://developers.cloudflare.com/workers/static-assets/routing/static-site-generation/).
+* `htmlHandling` defaults to `"auto-trailing-slash"`. If your `docusaurus.config.ts` sets `trailingSlash: true` or `trailingSlash: false`, you can align Worker routing by setting `htmlHandling` to `"force-trailing-slash"` or `"drop-trailing-slash"`.
+* `cloudflare.config.ts` controls runtime asset behavior rather than an `assets.directory` path. The output directory comes from `cf init .` or positional `cf deploy ./build`.
+
+## Deploy with Git-connected Workers Builds
+
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) builds and deploys your Docusaurus site automatically on every Git push.
+
+1. Commit `package.json`, your lockfile, and your generated `cloudflare.config.ts` to Git. Exclude `node_modules/` and `build/`.
+2. Open the [Cloudflare dashboard](https://dash.cloudflare.com/), select **Workers & Pages**, select **Create application**, and choose **GitHub** or **GitLab**.
+3. Select your repository and configure the build settings. Set **Build command** to `npm run build` (or `yarn build` / `pnpm build`) and **Deploy command** to `npx cf deploy` (or `npx cf deploy ./build`). If your repository does not have a Cloudflare configuration file yet, Workers Builds can also detect the project and open a setup pull request.
+4. Select **Save and Deploy**.
+
+:::tip[Root directory]
+Leave the root directory blank for a standard Docusaurus repository. In a monorepo where your Docusaurus site lives in a subdirectory, set the root directory to that subdirectory path.
+:::
+
+## Deploy from GitHub Actions
+
+To deploy from CI instead of Workers Builds, install `cf` as a development dependency (`npm install --save-dev cf`), add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository secrets, and run `npx cf deploy ./build` after building Docusaurus:
+
+```yaml title=".github/workflows/deploy.yml"
+name: Deploy to Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx cf deploy ./build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+```
+
+See [Use `cf` in CI](https://developers.cloudflare.com/cf/ci/) for dry-run validation (`--dry-run`) and multi-stage prebuilt deployments.
+
+## Custom domains, previews, and further reading
+
+* **Custom domains**: Connect a custom domain in the Cloudflare dashboard or via `worker.domains` in `cloudflare.config.ts`. See the [Custom Domains documentation](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+* **Preview deployments**: Workers Builds creates [Preview URLs](https://developers.cloudflare.com/workers/previews/) automatically for non-production branches and pull requests. From the CLI or CI, run `cf previews deploy ./build`.
+* **Official documentation**: Read Cloudflare's [Docusaurus on Workers guide](https://developers.cloudflare.com/workers/framework-guides/web-apps/more-web-frameworks/docusaurus/) and the [Workers Static Assets documentation](https://developers.cloudflare.com/workers/static-assets/) for custom headers, redirects, and adding Worker bindings or API routes alongside your documentation.
